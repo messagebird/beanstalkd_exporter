@@ -5,8 +5,6 @@ import (
 	"net"
 	"sync"
 	"time"
-
-	"github.com/prometheus/common/log"
 )
 
 type lazyConn struct {
