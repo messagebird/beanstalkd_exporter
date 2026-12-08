@@ -3,11 +3,11 @@ package main
 import (
 	"flag"
 	"net/http"
+	"path/filepath"
 
-	"github.com/howeyc/fsnotify"
+	"github.com/fsnotify/fsnotify"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	"github.com/prometheus/common/log"
 )
 
 var (
@@ -32,14 +32,24 @@ func watchConfig(fileName string, mapper *tubeMapper) {
 		log.Fatal(err)
 	}
 
-	err = watcher.WatchFlags(fileName, fsnotify.FSN_MODIFY)
+	// Watch the directory instead of the file itself: editors and config
+	// management often replace the file (rename/create), which would drop a
+	// watch placed directly on the file.
+	cleanName := filepath.Clean(fileName)
+	err = watcher.Add(filepath.Dir(cleanName))
 	if err != nil {
 		log.Fatal(err)
 	}
 
 	for {
 		select {
-		case ev := <-watcher.Event:
+		case ev, ok := <-watcher.Events:
+			if !ok {
+				return
+			}
+			if filepath.Clean(ev.Name) != cleanName || !ev.Has(fsnotify.Write|fsnotify.Create) {
+				continue
+			}
 			log.Warnf("Config file changed (%s), attempting reload", ev)
 			err = mapper.initFromFile(fileName)
 			if err != nil {
@@ -49,11 +59,10 @@ func watchConfig(fileName string, mapper *tubeMapper) {
 				log.Warn("Config reloaded successfully")
 				mapper.configLoadsMetric.WithLabelValues("success").Inc()
 			}
-			// Re-add the file watcher since it can get lost on some changes. E.g.
-			// saving a file with vim results in a RENAME-MODIFY-DELETE event
-			// sequence, after which the newly written file is no longer watched.
-			err = watcher.WatchFlags(fileName, fsnotify.FSN_MODIFY)
-		case err := <-watcher.Error:
+		case err, ok := <-watcher.Errors:
+			if !ok {
+				return
+			}
 			log.Errorf("Error watching config: %v", err)
 		}
 	}
@@ -62,8 +71,8 @@ func watchConfig(fileName string, mapper *tubeMapper) {
 func main() {
 	flag.Parse()
 
-	if *logLevel == "debug" {
-		log.Base().SetLevel("debug")
+	if err := log.SetLevel(*logLevel); err != nil {
+		log.Warnf("%v, keeping default level", err)
 	}
 
 	mapper = newTubeMapper()

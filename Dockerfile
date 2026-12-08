@@ -1,18 +1,17 @@
-FROM golang:alpine as build-env
+FROM golang:1.27-alpine AS build-env
 
-RUN apk add git
+WORKDIR /src
 
-# Copy source + vendor
-COPY . /go/src/github.com/messagebird/beanstalkd_exporter
-WORKDIR /go/src/github.com/messagebird/beanstalkd_exporter
+# Download dependencies first to make use of the layer cache
+COPY go.mod go.sum ./
+RUN go mod download
 
-# Build
-ENV GOPATH=/go
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GO111MODULE=off go build -v -a -ldflags "-s -w" -o /go/bin/beanstalkd_exporter .
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o /out/beanstalkd_exporter .
 
-# Build mininal image with compiled app
+# Build minimal image with compiled app
 FROM scratch
 COPY examples/ /etc/beanstalkd_exporter/
-COPY --from=build-env /go/bin/beanstalkd_exporter /usr/bin/beanstalkd_exporter
+COPY --from=build-env /out/beanstalkd_exporter /usr/bin/beanstalkd_exporter
 ENTRYPOINT ["beanstalkd_exporter"]
 CMD ["-beanstalkd.address", "beanstalkd:11300"]
